@@ -5,12 +5,18 @@
 #  total and tells you how many calories you have left.
 #  It uses the FOOD-DATA-GROUP1-5.csv files for the food info.
 #
+#  IMPORTANT (see Section 1 of my paper): the "Caloric Value" column is
+#  NOT per 100 g. It is per serving and the dataset does not record how big
+#  a serving is (57 foods are over 1,000 kcal, banana cream pie is 3,190 kcal).
+#  So this program counts SERVINGS, not grams, and says so on screen.
+#  This problem is why my research experiment (rb_food_experiment.py)
+#  only uses ratios between nutrients, which do not depend on portion size.
+#
 #  NOTE: I got help from Claude (Anthropic) to write this and then I checked it and changed bits myself.
 # ==========================================================
  
 import glob   # lets me search a folder for files that match a name pattern
 import os     # used to join the folder name and file name together properly
-import re     # "regular expressions", I use this to read things like "150g" or "0.2 kg"
 import pandas as pd   # pandas = the library for working with tables (like Excel but in python)
  
 # 1. SETTINGS
@@ -19,23 +25,6 @@ import pandas as pd   # pandas = the library for working with tables (like Excel
 # then this is the line to change (can also use the full path, like
 # FOLDER = r"C:\Users\YourName\Documents\FINAL FOOD DATASET")
 FOLDER = "FINAL FOOD DATASET"
- 
-# How many grams are in each unit. I use this to turn everything into grams
-# because the dataset gives calories per 100 g.
-GRAMS_PER_UNIT = {
-    "g": 1,           # grams  
-    "kg": 1000,       # kilogram
-    "oz": 28.3495,    # ounces
-    "lb": 453.592,    # pounds
-}
- 
-# Other ways people might type the units (so "kilos" and "pounds" work as well).
-UNIT_NAMES = {
-    "g": "g", "gram": "g", "grams": "g",
-    "kg": "kg", "kilo": "kg", "kilos": "kg", "kilogram": "kg", "kilograms": "kg",
-    "oz": "oz", "ounce": "oz", "ounces": "oz",
-    "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb",
-}
  
 # 2. LOAD THE DATA
 # glob finds all the files in the folder that start with FOOD-DATA-GROUP and end in .csv
@@ -74,7 +63,7 @@ if CAL is None:
     raise SystemExit("Couldn't find a calories column. Check the column list above.")
  
 foods[NAME] = foods[NAME].astype(str)   # make sure the names are text so searching works
-print(f"Using '{NAME}' for food names and '{CAL}' for calories (values are per 100 g).\n")
+print(f"Using '{NAME}' for food names and '{CAL}' for calories (values are per SERVING, serving size is not recorded).\n")
  
 # 3. ASCII ART AND LAYOUT
 # (r""" ... """ means a raw string so the backslashes in the art don't break stuff.) "weird looking but works :D"
@@ -86,7 +75,7 @@ BANNER = r"""
 || | |_| | (_| | | | |_| | | |__| (_| | | (_) | |  | |  __/   ||
 || |____/ \__,_|_|_|\__, |  \____\__,_|_|\___/|_|  |_|\___|   ||
 ||                  |___/        C O U N T E R                ||
-||                                                            ||                                                      
+||                                                            ||                                                        
 ||                                                            ||                                                 
 ||         _.---._                                            ||
 ||       .'  o o  '.      Let's count what                    ||
@@ -119,40 +108,12 @@ def ask_number(prompt, low, high):
         print(f"  [!] Please enter a number between {low:g} and {high:g}.")
  
  
-def ask_weight(prompt):
-    """Asks how much food was eaten and works out the grams.
-    You can type: 150  (counts as grams), 150g, 0.2kg, 6oz, 1lb ... and it converts it."""
-    # This pattern looks for: a number, then maybe a space, then maybe a unit word.
-    pattern = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)\s*$")
-    while True:
-        text = input(prompt)
-        match = pattern.match(text)
-        if not match:
-            print("  [!] I didn't get that. Try something like 150, 150g, 0.2kg, 6oz or 1lb.")
-            continue
- 
-        amount = float(match.group(1).replace(",", "."))   # the number part
-        unit_text = match.group(2).lower()                  # the unit part (could be empty)
- 
-        if unit_text == "":
-            unit = "g"                         # no unit typed so assume grams
-        elif unit_text in UNIT_NAMES:
-            unit = UNIT_NAMES[unit_text]       # turn "kilos" into "kg" etc
-        else:
-            print(f"  [!] I don't know the unit '{unit_text}'. Use g, kg, oz or lb.")
-            continue
- 
-        grams = amount * GRAMS_PER_UNIT[unit]   # convert to grams
- 
-        if grams < 1 or grams > 5000:           # stops silly numbers like 0 or 900 kg
-            print("  [!] That's too small or too big. Please enter between 1 g and 5 kg.")
-            continue
- 
-        if unit != "g":
-            print(f"  ({amount:g} {unit} = {grams:.0f} g)")   # show the conversion so they can check it
-        return grams
- 
- 
+def ask_servings(prompt):
+    """Asks how many servings were eaten (e.g. 1, 0.5, 2.5). The dataset does not say
+    how big a serving is, so I can't convert grams, I just multiply the kcal by this number."""
+    return ask_number(prompt, 0.1, 20)
+
+
 def ask_choice(prompt, low, high):
     """Like ask_number but only whole numbers. Used when picking from the list."""
     while True:
@@ -194,13 +155,13 @@ def show_status(eaten, target):
  
 def show_log(log):
     """Prints a table of all the foods that were added."""
-    print("\n+----+--------------------------------+--------+---------+")
-    print("| #  | Food                           | Grams  |  kcal   |")
-    print("+----+--------------------------------+--------+---------+")
-    for n, (food, grams, kcal) in enumerate(log, start=1):
+    print("\n+----+--------------------------------+----------+---------+")
+    print("| #  | Food                           | Servings |  kcal   |")
+    print("+----+--------------------------------+----------+---------+")
+    for n, (food, servings, kcal) in enumerate(log, start=1):
         # food[:30] cuts long names to 30 letters so the table doesn't get messy
-        print(f"| {n:<2} | {food[:30]:<30} | {grams:>6.0f} | {kcal:>7.0f} |")
-    print("+----+--------------------------------+--------+---------+")
+        print(f"| {n:<2} | {food[:30]:<30} | {servings:>8g} | {kcal:>7.0f} |")
+    print("+----+--------------------------------+----------+---------+")
  
  
 # 6. THE MAIN PART: ONE DAY OF COUNTING
@@ -227,19 +188,19 @@ def run_day():
  
         print()
         for i, (_, row) in enumerate(matches.iterrows(), start=1):
-            print(f"  {i}. {row[NAME]}  ({row[CAL]:.0f} kcal per 100 g)")
+            print(f"  {i}. {row[NAME]}  ({row[CAL]:.0f} kcal per serving)")
         pick = ask_choice("Which one? (number, or 0 to search again): ", 0, len(matches))
         if pick == 0:
             continue                       # go back and search again
         food = matches.iloc[pick - 1]      # pick - 1 because python starts counting at 0
  
-        grams = ask_weight("How much did you eat? (e.g. 150, 150g, 0.2kg, 6oz, 1lb): ")
- 
-        # The data is calories per 100 g so I scale it: (calories / 100) * grams eaten
-        # e.g. 52 kcal per 100 g and I ate 150 g -> 52 * 150 / 100 = 78 kcal
-        kcal = food[CAL] * grams / 100
+        servings = ask_servings("How many servings did you eat? (e.g. 1, 0.5, 2): ")
+
+        # The data is calories PER SERVING (serving size unknown), so I just multiply
+        # e.g. 52 kcal per serving and I ate 1.5 servings -> 52 * 1.5 = 78 kcal
+        kcal = food[CAL] * servings
         total += kcal
-        log.append((food[NAME], grams, kcal))   # save it for the summary table
+        log.append((food[NAME], servings, kcal))   # save it for the summary table
         print(f"\n  + Added {food[NAME]}: {kcal:.0f} kcal")
         show_status(total, target)
  
@@ -271,4 +232,3 @@ try:
 except (KeyboardInterrupt, EOFError):
     # Ctrl+C (or closing the input) ends up here so it exits nicely instead of a big error
     print("\n\nStopped. Goodbye!")
- 
